@@ -42,6 +42,10 @@ VERSION = "2.45.0"
 # may fail to connect on 3.13+, but the connection check is the real signal,
 # so we proceed with a heads-up rather than refusing to run.
 SUPPORTED_PYTHON_MIN = (3, 10)
+# The server is written against the MCP SDK v1 API (`mcp.server.fastmcp`).
+# mcp 2.x removed that module, so an unpinned install breaks the server and
+# the CLI runner on import. Keep the venv on the v1 line until a v2 port lands.
+MCP_REQUIREMENT = "mcp[cli]>=1.2,<2"
 PYTHON_ABI_RISK_MIN = (3, 13)
 
 # ─── Colors (disabled on Windows cmd without ANSI support) ────────────────────
@@ -564,6 +568,22 @@ def get_venv_pip(venv_path):
     return venv_path / "bin" / "pip"
 
 
+def mcp_sdk_compatible(python_path):
+    """True when python_path can import the MCP SDK v1 API the server uses.
+
+    `import mcp` alone succeeds on mcp 2.x, which then fails on
+    `mcp.server.fastmcp`; probe that module so a drifted venv gets repaired.
+    """
+    try:
+        result = subprocess.run(
+            [str(python_path), "-c", "import mcp.server.fastmcp; print('ok')"],
+            capture_output=True, text=True, timeout=60,
+        )
+    except Exception:
+        return False
+    return result.returncode == 0 and result.stdout.strip() == "ok"
+
+
 def install_dependencies(venv_path, project_dir):
     """Install Python dependencies into the venv."""
     pip = get_venv_pip(venv_path)
@@ -573,7 +593,7 @@ def install_dependencies(venv_path, project_dir):
 
     # Install MCP SDK
     subprocess.run(
-        [str(pip), "install", "-q", "mcp[cli]"],
+        [str(pip), "install", "-q", MCP_REQUIREMENT],
         check=True, capture_output=True
     )
 
@@ -1297,19 +1317,11 @@ def main():
         python_path = venv_python
         require_supported_python(python_path, "Existing venv")
 
-        # Check if deps are installed
-        try:
-            result = subprocess.run(
-                [str(python_path), "-c", "import mcp; print('ok')"],
-                capture_output=True, text=True
-            )
-            if result.stdout.strip() == "ok":
-                print(f"  MCP SDK:   {green('Installed')}")
-            else:
-                print(f"  MCP SDK:   {yellow('Missing')} — installing...")
-                install_dependencies(venv_path, project_dir)
-                print(f"  MCP SDK:   {green('Installed')}")
-        except Exception:
+        # Check the deps are installed AND on the supported (v1) API line.
+        if mcp_sdk_compatible(python_path):
+            print(f"  MCP SDK:   {green('Installed')}")
+        else:
+            print(f"  MCP SDK:   {yellow('Missing or incompatible')} — installing {MCP_REQUIREMENT}...")
             install_dependencies(venv_path, project_dir)
             print(f"  MCP SDK:   {green('Installed')}")
     else:

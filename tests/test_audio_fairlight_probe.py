@@ -1,4 +1,5 @@
 import unittest
+from tests._resolve_isolation import setUpModule, tearDownModule  # noqa: F401,E402  (no live Resolve)
 
 from src.server import (
     _audio_capabilities,
