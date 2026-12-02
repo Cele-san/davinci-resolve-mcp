@@ -1,6 +1,7 @@
 import unittest
 
 import src.server as compound
+from tests._resolve_isolation import setUpModule, tearDownModule  # noqa: F401,E402  (no live Resolve)
 from tests._error_envelope_helpers import err_message
 
 

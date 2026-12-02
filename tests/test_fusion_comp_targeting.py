@@ -179,8 +179,10 @@ class FusionAddKeyframeTests(unittest.TestCase):
 
         self.assertIn("error", result)
         self.assertEqual(tool.modifiers_added, [])
-        # comp must be unlocked even on the error path.
-        self.assertEqual((comp.lock_count, comp.unlock_count), (1, 1))
+        # The comp must never be left locked on the error path. Since 688a7af the
+        # input lookup fails before any lock is taken, so (0, 0) is expected;
+        # what matters is that every Lock() has a matching Unlock().
+        self.assertEqual(comp.lock_count, comp.unlock_count)
 
 
 class FusionGetKeyframesTests(unittest.TestCase):

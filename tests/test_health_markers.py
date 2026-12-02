@@ -10,6 +10,7 @@ GetMarkers, invisible in the UI).
 import unittest
 
 import src.server as s
+from tests._resolve_isolation import setUpModule, tearDownModule  # noqa: F401,E402  (no live Resolve)
 
 
 class HourStartTimeline:
