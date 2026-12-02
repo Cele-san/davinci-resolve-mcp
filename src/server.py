@@ -531,6 +531,72 @@ try:
 except ImportError as e:
     logger.error(f"Cannot import DaVinciResolveScript: {e}")
 
+_DEFAULT_CONNECT_TIMEOUT_SECONDS = 15.0
+# Set when the last connection attempt found Resolve running but not answering
+# scripting calls (hung, modal dialog open, or External scripting disabled).
+_resolve_unresponsive = False
+
+
+def _connect_timeout_seconds() -> float:
+    """Upper bound for one scripting round-trip while connecting (env-tunable)."""
+    raw = os.environ.get("RESOLVE_MCP_CONNECT_TIMEOUT")
+    try:
+        value = float(raw) if raw not in (None, "") else _DEFAULT_CONNECT_TIMEOUT_SECONDS
+    except ValueError:
+        value = _DEFAULT_CONNECT_TIMEOUT_SECONDS
+    return value if value > 0 else _DEFAULT_CONNECT_TIMEOUT_SECONDS
+
+
+class _ConnectTimeout(Exception):
+    pass
+
+
+def _call_with_timeout(fn, timeout: float):
+    """Run fn in a daemon thread; raise _ConnectTimeout if it does not return in time.
+
+    A hung Resolve blocks inside fusionscript with no timeout of its own, so the
+    caller would otherwise wait forever. The stuck worker thread is abandoned.
+    """
+    box: Dict[str, Any] = {}
+
+    def worker():
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # noqa: BLE001 - re-raised in the caller
+            box["error"] = exc
+
+    thread = threading.Thread(target=worker, name="resolve-connect", daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        raise _ConnectTimeout(f"no answer within {timeout:g}s")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+def _resolve_process_running() -> bool:
+    """Best-effort check for a running Resolve process (False when unknown)."""
+    sys_name = platform.system().lower()
+    try:
+        if sys_name == "darwin":
+            cmd = ["pgrep", "-x", "Resolve"]
+        elif sys_name == "linux":
+            cmd = ["pgrep", "-x", "resolve"]
+        elif sys_name == "windows":
+            out = safe_run(
+                ["tasklist", "/FI", "IMAGENAME eq Resolve.exe", "/NH"],
+                capture_output=True, text=True, timeout=5,
+            )
+            return "resolve.exe" in (out.stdout or "").lower()
+        else:
+            return False
+        return safe_run(cmd, capture_output=True, text=True, timeout=5).returncode == 0
+    except Exception as exc:
+        logger.debug(f"Resolve process check failed: {exc}")
+        return False
+
+
 def _is_resolve_handle_live(candidate) -> bool:
     """Return True when a cached Resolve handle still answers root API calls."""
     try:
@@ -543,22 +609,45 @@ def _is_resolve_handle_live(candidate) -> bool:
         return False
 
 
+def _is_resolve_handle_live_bounded(candidate) -> bool:
+    try:
+        return bool(_call_with_timeout(lambda: _is_resolve_handle_live(candidate),
+                                       _connect_timeout_seconds()))
+    except _ConnectTimeout as exc:
+        logger.error(f"Cached Resolve handle did not answer GetVersion ({exc})")
+        return False
+
+
 def _try_connect():
-    """Attempt to connect to Resolve once. Returns resolve object or None."""
-    global resolve
+    """Attempt to connect to Resolve once. Returns resolve object or None.
+
+    Bounded by RESOLVE_MCP_CONNECT_TIMEOUT so a hung Resolve fails fast instead
+    of blocking the caller indefinitely.
+    """
+    global resolve, _resolve_unresponsive
     with _resolve_lock:
         if dvr_script is None:
             return None
-        try:
+
+        def probe():
             candidate = dvr_script.scriptapp("Resolve")
             if candidate and _is_resolve_handle_live(candidate):
-                resolve = candidate
-                logger.info(f"Connected: {resolve.GetProductName()} {resolve.GetVersionString()}")
-            else:
-                resolve = None
+                logger.info(f"Connected: {candidate.GetProductName()} {candidate.GetVersionString()}")
+                return candidate
+            return None
+
+        try:
+            resolve = _call_with_timeout(probe, _connect_timeout_seconds())
+            _resolve_unresponsive = False
             return resolve
+        except _ConnectTimeout as e:
+            logger.error(f"Resolve scripting did not answer: {e}")
+            _resolve_unresponsive = True
+            resolve = None
+            return None
         except Exception as e:
             logger.error(f"Connection error: {e}")
+            _resolve_unresponsive = False
             resolve = None
             return None
 
@@ -595,15 +684,26 @@ def _launch_resolve():
     return False
 
 def get_resolve():
-    """Lazy connection to Resolve — connects on first tool call, auto-launches if needed."""
-    global resolve
+    """Lazy connection to Resolve — connects on first tool call, auto-launches if needed.
+
+    Never launches (and never waits out the launch poll) when a Resolve process is
+    already running but not answering scripting; returns None fast instead.
+    """
+    global resolve, _resolve_unresponsive
     with _resolve_lock:
-        if resolve is not None and _is_resolve_handle_live(resolve):
+        if resolve is not None and _is_resolve_handle_live_bounded(resolve):
             return resolve
         resolve = None
         # Try to connect to an already-running Resolve.
         if _try_connect():
             return resolve
+        if _resolve_unresponsive or _resolve_process_running():
+            _resolve_unresponsive = True
+            logger.error(
+                "DaVinci Resolve is running but not answering scripting calls; "
+                "not auto-launching."
+            )
+            return None
         # Not running — launch it automatically.
         logger.info("Resolve not running, attempting to launch automatically...")
         _launch_resolve()
@@ -1785,6 +1885,23 @@ def _annotation_boundary_report(tl, p: Dict[str, Any]):
         "annotations": _probe_annotations(tl, p),
     }
 
+def _not_connected_error(prefix: str = "Not connected to DaVinci Resolve."):
+    """NOT_CONNECTED envelope; names the hung-Resolve case when that was detected."""
+    if _resolve_unresponsive:
+        return _err(
+            f"{prefix} Resolve is running but not answering scripting calls "
+            "(hung, a modal dialog is open, or External scripting is off). Is Resolve running?",
+            code="NOT_CONNECTED", category="not_connected", retryable=True,
+            remediation="Dismiss any open Resolve dialog or restart Resolve, and check "
+                        "Preferences > General > 'External scripting using' is Local.",
+        )
+    return _err(
+        f"{prefix} Is Resolve running?",
+        code="NOT_CONNECTED", category="not_connected", retryable=True,
+        remediation="Open DaVinci Resolve Studio and set Preferences > General > 'External scripting using' to Local.",
+    )
+
+
 def _check():
     busy = resolve_busy.wait_until_free()
     if busy:
@@ -1801,11 +1918,7 @@ def _check():
         )
     resolve = get_resolve()
     if resolve is None:
-        return None, None, _err(
-            "Not connected to DaVinci Resolve. Is Resolve running?",
-            code="NOT_CONNECTED", category="not_connected", retryable=True,
-            remediation="Open DaVinci Resolve Studio and set Preferences > General > 'External scripting using' to Local.",
-        )
+        return None, None, _not_connected_error()
     pm = resolve.GetProjectManager()
     if pm is None:
         return None, None, _err(
@@ -11071,11 +11184,17 @@ def resolve_control(action: str, params: Optional[Dict[str, Any]] = None) -> Dic
         r = get_resolve()  # auto-launches if not running
         if r is not None:
             return _ok(message="DaVinci Resolve is running and connected.")
-        return _err("Could not connect to DaVinci Resolve. Check that Resolve Studio is installed and 'External scripting using' is set to Local in Preferences.")
+        return _not_connected_error(
+            "Not connected to DaVinci Resolve: could not connect or launch. Check that "
+            "Resolve Studio is installed and 'External scripting using' is set to Local in Preferences."
+        )
 
     r = get_resolve()  # auto-launches if not running
     if r is None:
-        return _err("Could not connect to DaVinci Resolve after auto-launch attempt. Check that Resolve Studio is installed.")
+        return _not_connected_error(
+            "Not connected to DaVinci Resolve after auto-launch attempt. "
+            "Check that Resolve Studio is installed."
+        )
 
     if action == "get_version":
         update_env = _setup_update_env()
