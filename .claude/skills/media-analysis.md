@@ -1,6 +1,6 @@
 ---
 name: resolve-media-analysis
-description: Media intelligence layer for the DaVinci Resolve MCP. Uses FFprobe, FFmpeg, and optionally Whisper to READ and ANALYZE source media — never modify, transcode, convert, or create derivatives. Provides the MCP with full context of what footage actually is so it can take informed actions within Resolve.
+description: Media intelligence layer for the DaVinci Resolve MCP. Uses FFprobe, FFmpeg, and the OperatorOS transcription entry point (Cohere) to READ and ANALYZE source media — never modify, transcode, convert, or create derivatives. Provides the MCP with full context of what footage actually is so it can take informed actions within Resolve.
 ---
 
 # Resolve Media Analysis — Claude Code Skill
@@ -36,7 +36,7 @@ Analysis informs Resolve actions. At no point do we create intermediate files th
 
 On first use, ask the user the three setup questions documented in the guide:
 1. Where to save analysis files (alongside / directory / project)
-2. Tool detection (FFprobe required, FFmpeg/Whisper optional)
+2. Tool detection (FFprobe required, FFmpeg and the OperatorOS transcribe entry point optional)
 3. Analysis depth (quick / standard / deep)
 
 ## Full Reference
