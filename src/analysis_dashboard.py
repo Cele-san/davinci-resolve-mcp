@@ -8945,7 +8945,7 @@ HTML = r"""<!doctype html>
       const proceed = await brandedConfirm({
         kicker: 'Transcript',
         title: 'Re-transcribe this clip with word timestamps?',
-        body: 'Calls the local whisper backend and may take a few seconds. The new transcript replaces the existing one.',
+        body: 'Runs the OperatorOS transcription entry point (Cohere Transcribe by default) and may take a few seconds. The new transcript replaces the existing one.',
         detail: 'Word-level timestamps enable per-word scrubbing and word-snap Open-in-Resolve.',
         confirmLabel: 'Re-transcribe',
       });

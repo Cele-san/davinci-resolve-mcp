@@ -105,7 +105,7 @@ Editorial / Cuttability fields).
 Each segment shows its start time, the cleaned sentence, and the original
 machine transcription beneath. Inline edits are preserved across re-analysis,
 and `Re-transcribe with words` re-runs the configured local transcription
-backend (Whisper by default) without re-doing visual analysis.
+backend (the OperatorOS entry point, Cohere Transcribe by default) without re-doing visual analysis.
 
 ### Shot detail with inline correction
 

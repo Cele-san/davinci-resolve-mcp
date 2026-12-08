@@ -75,8 +75,8 @@ which ffprobe && ffprobe -version 2>&1 | head -1
 # Optional — enhanced analysis
 which ffmpeg && ffmpeg -version 2>&1 | head -1
 
-# Optional — transcription
-which whisper 2>/dev/null || which whisper-cpp 2>/dev/null || python3 -c "import whisper" 2>/dev/null
+# Transcription — the OperatorOS entry point (default backend)
+test -f "${OPERATOROS_ROOT:-/Users/andy/Projects/OperatorOS}/_shared/scripts/transcribe.py"
 ```
 
 FFprobe is required. If missing:
@@ -579,23 +579,26 @@ ffmpeg -i "INPUT_FILE" -vf "select=eq(n\,FRAME_NUM)" -frames:v 1 -q:v 2 "ANALYSI
 ffmpeg -i "INPUT_FILE" -vf "fps=1/INTERVAL,scale=320:-1,tile=4x4" -frames:v 1 "ANALYSIS_DIR/contact_sheet.jpg"
 ```
 
-### Whisper: Transcription (Optional)
+### Transcription: OperatorOS entry point
+
+Transcription goes through OperatorOS's shared entry point: tuned full Cohere
+Transcribe by default, Parakeet v3 as the `--engine parakeet` backup. It runs
+from plain `python3`, shells out to its own venvs, and never downloads models.
+The media-analysis `operatoros` backend (the default) calls it for you; point
+`OPERATOROS_ROOT` at the OperatorOS checkout if it is not at
+`/Users/andy/Projects/OperatorOS`.
 
 ```bash
-# OpenAI Whisper CLI
-whisper "INPUT_FILE" --model base --output_format json --output_dir "ANALYSIS_DIR"
-
-# Or whisper-cpp
-whisper-cpp -m /path/to/model -f "INPUT_FILE" --output-json
-
-# Or Python whisper
-python3 -c "
-import whisper, json, sys
-model = whisper.load_model('base')
-result = model.transcribe(sys.argv[1])
-print(json.dumps(result, indent=2))
-" "INPUT_FILE"
+python3 "$OPERATOROS_ROOT/_shared/scripts/transcribe.py" "INPUT_FILE" --output_dir "ANALYSIS_DIR"
+# Backup engine:
+python3 "$OPERATOROS_ROOT/_shared/scripts/transcribe.py" "INPUT_FILE" --output_dir "ANALYSIS_DIR" --engine parakeet
 ```
+
+It writes `<stem>.txt .srt .vtt .tsv .json`. The JSON is
+`{language, duration, segments:[{id,start,end,text,words:[{start,end,word}]}], asr_provenance:{engine, model}}`
+(English, no confidence scores, no diarization). The Whisper backends
+(`whisper_cli`, `mlx_whisper`, `whisper_cpp`) are legacy: they run only when a
+caller names them and are never a fallback.
 
 ---
 
@@ -728,7 +731,7 @@ Analysis informs Resolve actions. At no point do we create intermediate files th
 | Color space setup | Default to Rec.709 | Match source (ARRI LogC, S-Log3, etc.) |
 | Audio normalization | Manual measurement | Report LUFS, suggest Fairlight adjustments |
 | Scene-based editing | Manual review | Auto-mark scene changes via MCP markers |
-| Subtitle creation | Use Resolve's built-in | Whisper transcription -> import via MCP |
+| Subtitle creation | Use Resolve's built-in | OperatorOS (Cohere) transcription -> import via MCP |
 | QC checks | Visual inspection | Automated codec/bitrate/level verification |
 | Render settings | Generic defaults | Match source codec/colorspace for delivery |
 | Timecode sync | Manual entry | Extract embedded timecode for reference |
