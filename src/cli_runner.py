@@ -57,7 +57,10 @@ def _read_params(raw: Optional[str]) -> Optional[Dict[str, Any]]:
 def _exit_for_result(result: Any) -> int:
     if not isinstance(result, dict) or "error" not in result:
         return 0
-    message = str(result["error"]).lower()
+    error = result["error"]
+    if isinstance(error, dict) and error.get("category") == "not_connected":
+        return 2
+    message = str(error).lower()
     if "not connected" in message or "is resolve running" in message:
         return 2
     return 1

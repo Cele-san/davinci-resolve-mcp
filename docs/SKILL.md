@@ -15,7 +15,11 @@ render queues, and more — through natural language.
 
 DaVinci Resolve must be running with **Preferences > General > "External scripting
 using"** set to **Local**. The server auto-launches Resolve if it is not running,
-but that first connection can take up to 60 seconds.
+but that first connection can take up to 60 seconds. If a Resolve process is
+already running but does not answer scripting calls (hung, a modal dialog is
+open, or External scripting is off), the server does not launch or wait: each
+scripting round-trip is bounded by `RESOLVE_MCP_CONNECT_TIMEOUT` (default 15 s)
+and tools return a `NOT_CONNECTED` error that names that case.
 
 Workflow Integration plugins/scripts are a separate Resolve-hosted UI mechanism.
 They are not required for this MCP server, but `docs/integrations/workflow-integrations.md`

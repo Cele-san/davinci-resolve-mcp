@@ -522,11 +522,26 @@ class TestScriptExecution(unittest.TestCase):
         cls._resolve_patcher = patch('src.server.get_resolve',
                                       return_value=None)
         cls._resolve_patcher.start()
+        # run_inline prepends `dvr_script.scriptapp('Resolve')` and runs the
+        # snippet in a child Python whose PYTHONPATH starts with Blackmagic's
+        # real Modules dir, so on any machine with Resolve installed the child
+        # connected to the live app (and hung on an unresponsive one). Give the
+        # child a stub DaVinciResolveScript whose scriptapp() returns None.
+        cls.stub_dir = os.path.join(cls.tmpdir, 'dvr-stub')
+        os.makedirs(cls.stub_dir)
+        with open(os.path.join(cls.stub_dir, 'DaVinciResolveScript.py'), 'w') as f:
+            f.write("def scriptapp(*_a, **_k):\n    return None\n")
+        child_env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
+        child_env['PYTHONPATH'] = cls.stub_dir
+        cls._env_patcher = patch('src.server._python_env_for_resolve',
+                                  return_value=child_env)
+        cls._env_patcher.start()
 
     @classmethod
     def tearDownClass(cls):
         cls._patcher.stop()
         cls._resolve_patcher.stop()
+        cls._env_patcher.stop()
         import shutil
         shutil.rmtree(cls.tmpdir, ignore_errors=True)
 

@@ -16,6 +16,7 @@ import unittest
 
 from src.utils import media_analysis as m
 from src import server as srv
+from tests._resolve_isolation import setUpModule, tearDownModule  # noqa: F401,E402  (no live Resolve)
 
 
 def _ca(shots, *, flashes=0, cuts=0):
