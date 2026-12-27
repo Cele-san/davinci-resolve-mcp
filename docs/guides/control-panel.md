@@ -157,7 +157,7 @@ created, and render time against the active tier, and the AI-ops ledger
   status with one-click install/repair for every supported harness.
 - **Storage** — the analysis root, search index, and jobs database paths and
   sizes for the active project.
-- **Tools** — runtime helpers (ffprobe, ffmpeg, Whisper backends, OpenCV)
+- **Tools** — runtime helpers (ffprobe, ffmpeg, transcription, OpenCV)
   with ready/missing status and copyable install commands.
 - **Media Pool History** — the provenance log for destructive media-pool
   operations (deletes, replaces, relinks), kept separate from timeline brain

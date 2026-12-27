@@ -13,7 +13,7 @@ ignored scratch folders such as `docs/_scratch/`.
 - [AI Skill Reference](SKILL.md) — operational context for AI assistants using
   the compound MCP server.
 - [Media Analysis Guide](guides/media-analysis-guide.md) — source-safe FFprobe, FFmpeg,
-  Whisper, sidecar, and analysis-root workflows.
+  transcription, sidecar, and analysis-root workflows.
 - [Multicam Setup Helper Guide](guides/multicam-setup-guide.md) — source-safe
   stacked timeline prep, helper/API boundary, and Resolve UI conversion steps.
 - [Editorial Decision Guide](guides/editorial-decision-guide.md) — project-owned

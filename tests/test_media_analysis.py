@@ -2120,7 +2120,7 @@ class MediaAnalysisPlanningTests(unittest.TestCase):
                         "ffprobe": {"available": True},
                         "ffmpeg": {"available": True},
                     },
-                    "transcription": {"available": True, "backends": ["whisper_cli"]},
+                    "transcription": {"available": True, "backends": ["operatoros"]},
                     "vision": {"available": False},
                 },
             )

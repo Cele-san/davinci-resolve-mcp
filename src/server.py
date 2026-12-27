@@ -22387,7 +22387,7 @@ def _resource_recent_reports() -> Dict[str, Any]:
 @mcp.resource("capabilities://installed_tools")
 @_safe_resource
 def _resource_installed_tools() -> Dict[str, Any]:
-    """Detected tool installations (ffmpeg, ffprobe, whisper, etc.) — doesn't change mid-session."""
+    """Detected tool installations (ffmpeg, ffprobe, transcription, etc.) — doesn't change mid-session."""
     return _media_analysis_capabilities_for_request(None)
 
 

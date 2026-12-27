@@ -21,6 +21,7 @@ FAKE_ENTRY_POINT = textwrap.dedent(
     p.add_argument("media")
     p.add_argument("--output_dir", required=True)
     p.add_argument("--engine", default="cohere")
+    p.add_argument("--no-fallback", action="store_true")
     a = p.parse_args()
     out = {
         "language": "en",
@@ -96,7 +97,7 @@ class OperatorOSTranscriptionTests(unittest.TestCase):
             self.assertEqual(json.load(handle)["backend"], "operatoros")
         self.assertTrue(os.path.isfile(self.artifacts["transcript_srt"]))
 
-    def test_parakeet_backup_engine_is_passed_through(self):
+    def test_parakeet_runs_only_when_named(self):
         payload = ma._transcribe(
             self.media, self.artifacts, {"transcription": {"engine": "parakeet"}}, {}
         )
@@ -116,6 +117,14 @@ class OperatorOSTranscriptionTests(unittest.TestCase):
         self.assertFalse(payload["success"])
         self.assertEqual(payload["backend"], "operatoros")
         self.assertIn("OPERATOROS_ROOT", payload["reason"])
+
+    def test_whisper_backends_are_refused(self):
+        for backend in ("whisper_cli", "mlx_whisper", "whisper_cpp"):
+            payload = ma._transcribe(
+                self.media, self.artifacts,
+                {"transcription": {"backend": backend, "allow_model_download": True}}, {},
+            )
+            self.assertEqual((payload["success"], payload["status"]), (False, "refused"), backend)
 
     def test_unknown_engine_is_rejected(self):
         payload = ma._transcribe(
