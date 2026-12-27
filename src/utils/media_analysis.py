@@ -372,16 +372,17 @@ VISION_SCHEMA_REFERENCE = "davinci_resolve_mcp.visual_analysis.v2"
 DEFAULT_TRANSCRIPTION_ENABLED = True
 
 # Default transcription backend: the OperatorOS shared entry point
-# (`_shared/scripts/transcribe.py`, tuned full Cohere Transcribe by default,
-# Parakeet v3 as its `--engine parakeet` backup). Located through
+# (`_shared/scripts/transcribe.py`, tuned full Cohere Transcribe). It never
+# switches engine by itself; Parakeet v3 runs only when the caller passes
+# transcription.engine="parakeet" because Andy picked it. Located through
 # OPERATOROS_ROOT; it runs from plain python3 and shells out to its own venvs,
 # so this server never loads or downloads ASR models itself. The Whisper
-# backends below are legacy and run only when a caller names them explicitly;
-# they are never an automatic fallback.
+# backends are turned off on this fork (2026-12-26): naming one is refused.
 OPERATOROS_TRANSCRIPTION_BACKEND = "operatoros"
 OPERATOROS_DEFAULT_ROOT = "/Users/andy/Projects/OperatorOS"
 OPERATOROS_TRANSCRIBE_RELPATH = os.path.join("_shared", "scripts", "transcribe.py")
 OPERATOROS_ENGINES = ("cohere", "parakeet")
+WHISPER_BACKENDS = frozenset({"whisper_cli", "whisper_cpp", "mlx_whisper"})
 
 
 def operatoros_transcribe_script(env: Optional[Dict[str, str]] = None) -> str:
@@ -1452,7 +1453,7 @@ TOOL_INSTALL: Dict[str, Dict[str, Any]] = {
         "notes": "Bundled with ffprobe. One install covers both.",
     },
     "operatoros": {
-        "label": "OperatorOS transcribe entry point (Cohere Transcribe; Parakeet v3 backup)",
+        "label": "OperatorOS transcribe entry point (Cohere Transcribe)",
         "bundle": "transcription",
         "required_for": ["transcription (default backend)"],
         "commands": {
@@ -1460,16 +1461,6 @@ TOOL_INSTALL: Dict[str, Dict[str, Any]] = {
         },
         "verify": "python3 \"$OPERATOROS_ROOT/_shared/scripts/transcribe.py\" --help",
         "notes": "Default backend. Not installed by this server; models live in OperatorOS's own venvs.",
-    },
-    "whisper_cli": {
-        "label": "openai-whisper",
-        "bundle": "transcription",
-        "required_for": ["transcription (CPU/GPU, Python)"],
-        "commands": {
-            "all": "pip install -U openai-whisper",
-        },
-        "verify": "whisper --help",
-        "notes": "Pure-Python reference implementation. Choose this OR whisper_cpp OR mlx_whisper.",
     },
     "ollama_embeddings": {
         "label": "ollama + nomic-embed-text",
@@ -1492,31 +1483,6 @@ TOOL_INSTALL: Dict[str, Dict[str, Any]] = {
         },
         "verify": "python -c \"import open_clip\"",
         "notes": "Needs torch. Model weights (~350 MB) download on first use.",
-    },
-    "whisper_cpp": {
-        "label": "whisper.cpp",
-        "bundle": "transcription",
-        "required_for": ["transcription (fast C++ backend)"],
-        "commands": {
-            "macos": "brew install whisper-cpp",
-            "linux_debian": "Build from source: https://github.com/ggerganov/whisper.cpp",
-            "linux_rhel": "Build from source: https://github.com/ggerganov/whisper.cpp",
-            "linux_arch": "yay -S whisper.cpp",
-            "windows": "Build from source or use WSL: https://github.com/ggerganov/whisper.cpp",
-        },
-        "verify": "whisper-cli --help",
-        "notes": "Fastest CPU option. Choose this OR whisper_cli OR mlx_whisper.",
-    },
-    "mlx_whisper": {
-        "label": "mlx-whisper",
-        "bundle": "transcription",
-        "required_for": ["transcription on Apple Silicon (MLX backend)"],
-        "commands": {
-            "macos_apple_silicon": "pip install mlx-whisper",
-        },
-        "verify": "python -c 'import mlx_whisper'",
-        "requires": "apple_silicon",
-        "notes": "Apple Silicon only. Choose this OR whisper_cli OR whisper_cpp.",
     },
     "opencv": {
         "label": "opencv-python",
@@ -1568,7 +1534,7 @@ def install_plan_for(tool_name: str, platform_id: Optional[str] = None) -> Dict[
 
     The plan resolves the best command for the current platform, includes
     alternates so the UI/agent can offer choices, and surfaces the verify
-    command and any platform requirement (e.g. Apple Silicon for mlx_whisper).
+    command and any platform requirement (e.g. Apple Silicon).
     """
     meta = TOOL_INSTALL.get(tool_name)
     if not meta:
@@ -1606,10 +1572,10 @@ def install_plan_for(tool_name: str, platform_id: Optional[str] = None) -> Dict[
     requirement_note = None
     if requires == "apple_silicon":
         # Use the resolved platform_id (caller's view of the world) rather than the
-        # current process, so a Linux user querying mlx_whisper sees "not for you".
+        # current process, so a Linux user querying an Apple-only tool sees "not for you".
         if platform_id != "macos_apple_silicon":
             requirement_met = False
-            requirement_note = "Requires Apple Silicon (arm64 macOS). Use whisper_cli or whisper_cpp on other platforms."
+            requirement_note = "Requires Apple Silicon (arm64 macOS)."
 
     return {
         "tool": tool_name,
@@ -1630,13 +1596,6 @@ def install_plan_for(tool_name: str, platform_id: Optional[str] = None) -> Dict[
 def detect_capabilities(env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """Detect available analysis helpers without installing or downloading."""
     env = env if env is not None else os.environ
-    whisper_cli = shutil.which("whisper")
-    # Modern brew whisper-cpp ships the binary as `whisper-cli`; older builds
-    # used `whisper-cpp`. Accept either so a fresh `brew install whisper-cpp`
-    # is detected. (Distinct from the `whisper_cli` slot above, which is the
-    # openai-whisper Python CLI invoked as `whisper`.)
-    whisper_cpp = shutil.which("whisper-cli") or shutil.which("whisper-cpp")
-    mlx_whisper = importlib.util.find_spec("mlx_whisper") is not None
     operatoros_script = operatoros_transcribe_script(env)
     operatoros_ok = os.path.isfile(operatoros_script)
     cv2 = importlib.util.find_spec("cv2") is not None
@@ -1674,9 +1633,6 @@ def detect_capabilities(env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
             "ffprobe": _tool_entry("ffprobe", bool(shutil.which("ffprobe")), {"path": shutil.which("ffprobe")}),
             "ffmpeg": _tool_entry("ffmpeg", bool(shutil.which("ffmpeg")), {"path": shutil.which("ffmpeg")}),
             "operatoros": _tool_entry("operatoros", operatoros_ok, {"path": operatoros_script}),
-            "whisper_cli": _tool_entry("whisper_cli", bool(whisper_cli), {"path": whisper_cli}),
-            "whisper_cpp": _tool_entry("whisper_cpp", bool(whisper_cpp), {"path": whisper_cpp}),
-            "mlx_whisper": _tool_entry("mlx_whisper", bool(mlx_whisper), {"python_module": "mlx_whisper"}),
             "opencv": _tool_entry("opencv", bool(cv2), {"python_module": "cv2"}),
             "ollama_embeddings": _tool_entry(
                 "ollama_embeddings",
@@ -1691,20 +1647,11 @@ def detect_capabilities(env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         },
         "embeddings": embedding_caps,
         "transcription": {
-            # Only the OperatorOS entry point counts: Whisper backends are
-            # explicit-only legacy options and never stand in for it.
+            # Only the OperatorOS entry point counts; Whisper is turned off.
             "available": operatoros_ok,
             "default_backend": OPERATOROS_TRANSCRIPTION_BACKEND,
             "entry_point": operatoros_script,
             "backends": [OPERATOROS_TRANSCRIPTION_BACKEND] if operatoros_ok else [],
-            "legacy_explicit_backends": [
-                name for name, available in (
-                    ("whisper_cli", bool(whisper_cli)),
-                    ("whisper_cpp", bool(whisper_cpp)),
-                    ("mlx_whisper", bool(mlx_whisper)),
-                )
-                if available
-            ],
         },
         "vision": {
             "available": True,
@@ -2013,8 +1960,6 @@ def _required_capability_gaps(depth: str, options: Dict[str, Any], capabilities:
     if _coerce_bool(transcription.get("enabled"), default=DEFAULT_TRANSCRIPTION_ENABLED):
         backend = transcription.get("backend")
         if backend in {"mock", "local_mock"}:
-            pass
-        elif backend and backend in (capabilities.get("transcription", {}).get("legacy_explicit_backends") or []):
             pass
         elif not capabilities.get("transcription", {}).get("available"):
             gaps.append({"capability": "transcription_backend", "required_for": ["transcription"]})
@@ -3903,41 +3848,6 @@ def _write_transcript_artifacts(payload: Dict[str, Any], artifacts: Dict[str, An
         _write_text(artifacts["transcript_vtt"], segments_to_vtt(payload.get("segments", [])))
 
 
-def _transcribe_with_whisper_cli(path: str, artifacts: Dict[str, Any], transcription: Dict[str, Any]) -> Dict[str, Any]:
-    whisper = shutil.which("whisper")
-    if not whisper:
-        return {"success": False, "status": "skipped", "backend": "whisper_cli", "reason": "whisper CLI not found"}
-    work_dir = os.path.join(os.path.dirname(artifacts.get("transcript_json") or artifacts["analysis_json"]), "transcript-work")
-    os.makedirs(work_dir, exist_ok=True)
-    # Default to capturing per-word timestamps so editor / word-snap features
-    # work out of the box. Callers can opt out with word_timestamps=False.
-    want_words = _coerce_bool(transcription.get("word_timestamps", True), default=True)
-    cmd = [
-        whisper,
-        path,
-        "--model",
-        str(transcription.get("model") or "base"),
-        "--output_format",
-        "json",
-        "--output_dir",
-        work_dir,
-        "--word_timestamps",
-        "True" if want_words else "False",
-    ]
-    if transcription.get("language"):
-        cmd.extend(["--language", str(transcription["language"])])
-    code, _, stderr = _run_command(cmd, timeout=int(transcription.get("timeout", 1800)))
-    if code != 0:
-        return {"success": False, "backend": "whisper_cli", "error": stderr.strip() or "whisper CLI failed"}
-    json_files = sorted(Path(work_dir).glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-    if not json_files:
-        return {"success": False, "backend": "whisper_cli", "error": "whisper CLI produced no JSON output"}
-    raw = _read_json(str(json_files[0]))
-    payload = _normalize_transcript_payload(raw, "whisper_cli", transcription.get("language"))
-    _write_transcript_artifacts(payload, artifacts)
-    return payload
-
-
 def _transcribe_with_operatoros(path: str, artifacts: Dict[str, Any], transcription: Dict[str, Any]) -> Dict[str, Any]:
     """Run the OperatorOS entry point and normalize its canonical JSON.
 
@@ -3966,7 +3876,10 @@ def _transcribe_with_operatoros(path: str, artifacts: Dict[str, Any], transcript
         }
     work_dir = os.path.join(os.path.dirname(artifacts.get("transcript_json") or artifacts["analysis_json"]), "transcript-work")
     os.makedirs(work_dir, exist_ok=True)
+    # --no-fallback keeps an older transcribe.py from moving to Parakeet.
     cmd = [_operatoros_python(), script, path, "--output_dir", work_dir]
+    if engine in (None, "", "cohere"):
+        cmd.append("--no-fallback")
     if engine:
         cmd.extend(["--engine", str(engine)])
     code, _, stderr = _run_command(cmd, timeout=int(transcription.get("timeout", 1800)))
@@ -3990,33 +3903,20 @@ def _transcribe_with_operatoros(path: str, artifacts: Dict[str, Any], transcript
     return payload
 
 
-def _transcribe_with_mlx_whisper(path: str, artifacts: Dict[str, Any], transcription: Dict[str, Any]) -> Dict[str, Any]:
-    try:
-        import mlx_whisper  # type: ignore[import-not-found]
-    except ImportError:
-        return {"success": False, "status": "skipped", "backend": "mlx_whisper", "reason": "mlx_whisper module not found"}
-    model = transcription.get("model") or "mlx-community/whisper-large-v3-turbo"
-    kwargs = {}
-    if transcription.get("language"):
-        kwargs["language"] = transcription["language"]
-    raw = mlx_whisper.transcribe(
-        path,
-        path_or_hf_repo=model,
-        word_timestamps=_coerce_bool(transcription.get("word_timestamps", True), default=True),
-        verbose=False,
-        **kwargs,
-    )
-    payload = _normalize_transcript_payload(raw, "mlx_whisper", transcription.get("language"))
-    _write_transcript_artifacts(payload, artifacts)
-    return payload
-
-
 def _transcribe(path: str, artifacts: Dict[str, Any], options: Dict[str, Any], capabilities: Dict[str, Any]) -> Dict[str, Any]:
     transcription = options.get("transcription") or {}
     if not _coerce_bool(transcription.get("enabled"), default=DEFAULT_TRANSCRIPTION_ENABLED):
         return {"success": True, "status": "skipped", "reason": "transcription disabled"}
     # No silent Whisper fallback: an unnamed backend always means OperatorOS.
     backend = transcription.get("backend") or OPERATOROS_TRANSCRIPTION_BACKEND
+
+    if backend in WHISPER_BACKENDS:
+        return {
+            "success": False,
+            "status": "refused",
+            "backend": backend,
+            "error": "Whisper is turned off on this fork. Omit transcription.backend to use OperatorOS (Cohere).",
+        }
 
     # Pre-call refusal: transcription token cost roughly scales with audio
     # duration. We don't always know duration upfront, but if the caller
@@ -4038,7 +3938,7 @@ def _transcribe(path: str, artifacts: Dict[str, Any], options: Dict[str, Any], c
             refusal["backend"] = backend
             return refusal
 
-    # Wall-clock timeout wrapper. Whisper / mlx_whisper / ffmpeg can hang on a
+    # Wall-clock timeout wrapper. transcribe.py / ffmpeg can hang on a
     # corrupt file or take far longer than expected on a long clip; cap them.
     caps = _resolve_active_caps()
     timeout = caps.wall_clock_seconds_per_call
@@ -4052,17 +3952,6 @@ def _transcribe(path: str, artifacts: Dict[str, Any], options: Dict[str, Any], c
             return payload
         if backend == OPERATOROS_TRANSCRIPTION_BACKEND:
             return _transcribe_with_operatoros(path, artifacts, transcription)
-        if backend in {"whisper_cli", "mlx_whisper"}:
-            if not _coerce_bool(transcription.get("allow_model_download"), default=False):
-                return {
-                    "success": False,
-                    "status": "skipped",
-                    "backend": backend,
-                    "reason": "Local transcription may download model files; set allow_model_download=true explicitly to run it.",
-                }
-            if backend == "whisper_cli":
-                return _transcribe_with_whisper_cli(path, artifacts, transcription)
-            return _transcribe_with_mlx_whisper(path, artifacts, transcription)
         return {"success": False, "status": "fallthrough", "backend": backend}
 
     try:
@@ -4089,26 +3978,12 @@ def _transcribe(path: str, artifacts: Dict[str, Any], options: Dict[str, Any], c
     except Exception:
         pass
 
-    # The fallthrough for non-(mock|whisper) backends still happens via the
+    # The fallthrough for other backends still happens via the
     # original branches below so behaviour stays identical for those.
     if result is not None and result.get("status") != "fallthrough":
         return result
-    if backend in {"mock", "local_mock", OPERATOROS_TRANSCRIPTION_BACKEND, "whisper_cli", "mlx_whisper"}:
+    if backend in {"mock", "local_mock", OPERATOROS_TRANSCRIPTION_BACKEND}:
         return result if result is not None else {"success": False, "backend": backend}
-    elif backend == "whisper_cpp":
-        if not transcription.get("model_path"):
-            return {
-                "success": False,
-                "status": "skipped",
-                "backend": backend,
-                "reason": "whisper_cpp requires an explicit model_path; no model files are downloaded automatically.",
-            }
-        return {
-            "success": False,
-            "status": "not_implemented",
-            "backend": backend,
-            "reason": "whisper_cpp execution needs per-install CLI validation before enabling.",
-        }
     elif backend == "resolve":
         return {
             "success": False,

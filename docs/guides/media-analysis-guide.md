@@ -1,6 +1,6 @@
 # Media Analysis Guide for DaVinci Resolve MCP
 
-This guide teaches AI coding assistants how to use FFprobe, FFmpeg, and Whisper to understand source media files — so the DaVinci Resolve MCP can operate with full context of what the footage actually is.
+This guide teaches AI coding assistants how to use FFprobe, FFmpeg, and local transcription to understand source media files — so the DaVinci Resolve MCP can operate with full context of what the footage actually is.
 
 This guide is tool-agnostic. It works with any AI assistant that can run shell commands alongside the MCP server.
 
@@ -27,7 +27,7 @@ Your relationship to source media is **READ-ONLY**. Every department in a post-p
 - Reading files with FFprobe (metadata extraction — zero disk writes)
 - Analyzing files with FFmpeg using `-f null -` output (read-through analysis — zero disk writes)
 - Writing analysis results to separate sidecar JSON files only
-- Running Whisper transcription that writes only to an analysis directory
+- Running transcription that writes only to an analysis directory
 - Creating sampled frames/contact sheets only for visual analysis workflows, only
   in a designated analysis directory. The `analyze_media` prompt defaults
   visual analysis and transcription on, and writes metadata/markers back to the
@@ -582,7 +582,7 @@ ffmpeg -i "INPUT_FILE" -vf "fps=1/INTERVAL,scale=320:-1,tile=4x4" -frames:v 1 "A
 ### Transcription: OperatorOS entry point
 
 Transcription goes through OperatorOS's shared entry point: tuned full Cohere
-Transcribe by default, Parakeet v3 as the `--engine parakeet` backup. It runs
+Transcribe. If it fails it stops; it never switches engine by itself. It runs
 from plain `python3`, shells out to its own venvs, and never downloads models.
 The media-analysis `operatoros` backend (the default) calls it for you; point
 `OPERATOROS_ROOT` at the OperatorOS checkout if it is not at
@@ -590,15 +590,12 @@ The media-analysis `operatoros` backend (the default) calls it for you; point
 
 ```bash
 python3 "$OPERATOROS_ROOT/_shared/scripts/transcribe.py" "INPUT_FILE" --output_dir "ANALYSIS_DIR"
-# Backup engine:
-python3 "$OPERATOROS_ROOT/_shared/scripts/transcribe.py" "INPUT_FILE" --output_dir "ANALYSIS_DIR" --engine parakeet
 ```
 
 It writes `<stem>.txt .srt .vtt .tsv .json`. The JSON is
 `{language, duration, segments:[{id,start,end,text,words:[{start,end,word}]}], asr_provenance:{engine, model}}`
 (English, no confidence scores, no diarization). The Whisper backends
-(`whisper_cli`, `mlx_whisper`, `whisper_cpp`) are legacy: they run only when a
-caller names them and are never a fallback.
+(`whisper_cli`, `mlx_whisper`, `whisper_cpp`) are turned off on this fork.
 
 ---
 
